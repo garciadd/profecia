@@ -1,90 +1,356 @@
-[project]
-data_config = "data.toml" 
-model_base_dir = "/home/dani/github/profecia/data/models"
+# Phase selection: notebook 02 uses split; notebook 03 uses cv; notebook 04 uses training.
+# CV/final training reuse saved splits; changing split.mode alone does not recreate them.
+# model.params.MODEL provides base values; CV overrides only sampled parameters.
+# Neural monitor defaults to mse; set monitor = "mae" explicitly for MAE checkpointing.
+# Split and training configuration.
+[dataset]
+paths_config = "paths.toml"
+# Root of one table/project, relative to processed_base_dir in paths.toml.
+# Contains processed/, splits/, cv/ and models/.
+master_dir = "annual_real_1982_2022_A2"
+complete_pixels = true       # Require LAI and all predictors throughout the selected period
 
+# === OUTER SPLIT: TEST is fixed before CV or training ===
 [split]
-mode = "random_observation" # "spatial_pixel" o "random_observation"
-train_fraction = 0.1 # Fracción de píxeles válidos o de observaciones válidas que se retienen: 0.1, 0.3, 1.0
-test_fraction = 0.1 # Fracción de lo retenido que se manda a test: 0.1, 0.2
-min_valid_fraction = 0.0 # Filtro mínimo de validez temporal por pixel: 0.0, 0.25, 0.5, 1.0
-seed = 42 
+name = "continents"
+mode = "continents"
+seed = 2026
+# Different TEST+BUFFER zones never touch, including corners.
 
+[split.random_observation]
+test_fraction = 0.20        # Pixel-date observations, rather than entire pixel histories
+
+[split.s-gap]
+buffer_pixels = 2          # Eligible land-neighbor layers around TEST
+n_gaps = 20
+pixels_per_gap = 5          # Exact connected pixels per gap; integer or list, e.g. [2, 5, 10, 12, 15]
+
+[split.coordinates]
+buffer_pixels = 2          # Eligible land-neighbor layers around TEST
+bounds = [-15.0, 45.0, 35.0, 72.0]  # west, east, south, north; inclusive
+
+[split.continents]
+buffer_pixels = 2          # Eligible land-neighbor layers around TEST
+names = ["Africa", "Asia", "Europe", "North_America", "South_America", "Oceania"]
+# Optional explicit corrections after reviewing the continent assignment CSV.
+# overrides = { "12345" = "Asia" }
+
+[split.t-gap]
+start_year = 1995
+years = [3, 5, 7, 10, 12, 15] # Integer or list, e.g. [3, 5, 7, 10, 12]; all months of each year are held out
+
+[split.t-forward]
+train_end_year = 2012       # Last year included in TRAIN
+test_years = 10             # Integer or list, e.g. [2, 5, 7, 10]; later dates are EXCLUDED
+
+# === MODEL: only the selected model parameter table is used ===
 [model]
-name = "rf" # "rf", "hgb", "mlp"
-scaler = "none" # "none", "standard", "robust"
-random_state = 42
+# Single-model default; stage model lists select notebook batches.
+name = "MLP"
+scaler = "auto"            # auto | none | standard | robust; fitted on TRAIN only
+seed = 2026
+# auto: no scaling for trees; StandardScaler for the five PyTorch networks.
 
-[model.params]
-
-# si model.name = "rf":
-n_estimators = 500
+[model.params.RF]
+# RF tree count.
+n_estimators = 200
+# RF maximum tree depth; use "None" for unlimited.
 max_depth = 20
-min_samples_leaf = 1
-max_features = "sqrt"
-n_jobs = 2
-bootstrap = true
-max_samples = 0.3
+# Minimum training rows per leaf; larger values regularize.
+min_samples_leaf = 3
+# Predictor fraction considered at each RF split.
+max_features = 0.7
+# RF CPU threads; cv.n_jobs controls concurrent fits.
+n_jobs = 4                 # RF threads; independent of cv.n_jobs
 
-# si model.name = "hgb":
-#loss = "squared_error"
-#learning_rate = 0.1
-#max_iter = 300
-#max_depth = 12
-#min_samples_leaf = 50
+[model.params.HGB]
+# HGB boosting-round budget.
+max_iter = 150
+# Adam step size for networks; shrinkage for HGB.
+learning_rate = 0.05
+# HGB maximum leaves per tree.
+max_leaf_nodes = 31
+# Minimum training rows per leaf; larger values regularize.
+min_samples_leaf = 30
+# HGB L2 regularization strength.
+l2_regularization = 1.0
 
-# si model.name = "mlp":
-# hidden_layer_sizes = [128, 64]
-# activation = "relu"
-# solver = "adam"
-# alpha = 0.0001
-# batch_size = 2048
-# learning_rate = "adaptive"
-# learning_rate_init = 0.001
-# max_iter = 300
-# early_stopping = true
-# validation_fraction = 0.1
+[model.params.MLP]
+monitor = "mae"
+scheduler = { name = "plateau", factor = 0.5, patience = 4, min_lr = 0.000001 }
+# MLP hidden widths, excluding input and output.
+hidden_layer_sizes = [64, 32]
+# MLP activation: relu, tanh or gelu.
+activation = "relu"
+# Training-only dropout fraction; disabled during prediction.
+dropout = 0.0
+# Epoch budget; CV selections may replace this for final training.
+epochs = 60
+# Observations per mini-batch; affects memory and optimizer updates.
+batch_size = 1024
+# Adam step size for networks; shrinkage for HGB.
+learning_rate = 0.001
+# Adam L2 penalty for networks.
+weight_decay = 0.0001
+# Epochs without monitor improvement before early stopping.
+patience = 12
+# Neural execution device: auto, cpu or cuda.
+device = "cuda"
 
+# PyTorch CPU threads; not GPU workers.
+threads = 4
+# TRAIN metric sample size; does not reduce training data.
+monitor_rows = 2048
+[model.params.CNN1D]
+monitor = "mae"
+scheduler = { name = "plateau", factor = 0.5, patience = 4, min_lr = 0.000001 }
+# Hidden channels (CNN/ConvLSTM) or units per LSTM layer.
+hidden_size = 64
+# Predictor time steps through the target date, including it.
+sequence_length = 5
+# Training-only dropout fraction; disabled during prediction.
+dropout = 0.15
+# Epoch budget; CV selections may replace this for final training.
+epochs = 80
+# Observations per mini-batch; affects memory and optimizer updates.
+batch_size = 512
+# Adam step size for networks; shrinkage for HGB.
+learning_rate = 0.001
+# Adam L2 penalty for networks.
+weight_decay = 0.0001
+# Epochs without monitor improvement before early stopping.
+patience = 12
+# Neural execution device: auto, cpu or cuda.
+device = "cuda"
+
+# PyTorch CPU threads; not GPU workers.
+threads = 4
+# TRAIN metric sample size; does not reduce training data.
+monitor_rows = 2048
+[model.params.CNN2D]
+monitor = "mae"
+scheduler = { name = "plateau", factor = 0.5, patience = 4, min_lr = 0.000001 }
+# Hidden channels (CNN/ConvLSTM) or units per LSTM layer.
+hidden_size = 32
+# CNN2D convolution layers or LSTM recurrent layers.
+num_layers = 2
+# CNN2D odd convolution filter side, not patch size.
+kernel_size = 3
+# Odd spatial window side: 3 means 3x3 pixels.
+patch_size = 3
+# Training-only dropout fraction; disabled during prediction.
+dropout = 0.0
+# Epoch budget; CV selections may replace this for final training.
+epochs = 50
+# Observations per mini-batch; affects memory and optimizer updates.
+batch_size = 256
+# Adam step size for networks; shrinkage for HGB.
+learning_rate = 0.0003
+# Adam L2 penalty for networks.
+weight_decay = 0.0001
+# Epochs without monitor improvement before early stopping.
+patience = 12
+# Neural execution device: auto, cpu or cuda.
+device = "cuda"
+
+# PyTorch CPU threads; not GPU workers.
+threads = 4
+# TRAIN metric sample size; does not reduce training data.
+monitor_rows = 2048
+[model.params.LSTM]
+monitor = "mae"
+scheduler = { name = "plateau", factor = 0.5, patience = 4, min_lr = 0.000001 }
+# Hidden channels (CNN/ConvLSTM) or units per LSTM layer.
+hidden_size = 64
+# CNN2D convolution layers or LSTM recurrent layers.
+num_layers = 2
+# Predictor time steps through the target date, including it.
+sequence_length = 5
+# Training-only dropout fraction; disabled during prediction.
+dropout = 0.0
+# Epoch budget; CV selections may replace this for final training.
+epochs = 80
+# Observations per mini-batch; affects memory and optimizer updates.
+batch_size = 512
+# Adam step size for networks; shrinkage for HGB.
+learning_rate = 0.0003
+# Adam L2 penalty for networks.
+weight_decay = 0.0001
+# Epochs without monitor improvement before early stopping.
+patience = 12
+# Neural execution device: auto, cpu or cuda.
+device = "cuda"
+
+# PyTorch CPU threads; not GPU workers.
+threads = 4
+# TRAIN metric sample size; does not reduce training data.
+monitor_rows = 2048
+[model.params.CONVLSTM]
+num_layers = 1
+monitor = "mae"
+scheduler = { name = "plateau", factor = 0.5, patience = 4, min_lr = 0.000001 }
+# Hidden channels (CNN/ConvLSTM) or units per LSTM layer.
+hidden_size = 16
+# Predictor time steps through the target date, including it.
+sequence_length = 5
+# Odd spatial window side: 3 means 3x3 pixels.
+patch_size = 5
+# Training-only dropout fraction; disabled during prediction.
+dropout = 0.0
+# Epoch budget; CV selections may replace this for final training.
+epochs = 40
+# Observations per mini-batch; affects memory and optimizer updates.
+batch_size = 128
+# Adam step size for networks; shrinkage for HGB.
+learning_rate = 0.0003
+# Adam L2 penalty for networks.
+weight_decay = 0.0001
+# Epochs without monitor improvement before early stopping.
+patience = 12
+# Neural execution device: auto, cpu or cuda.
+device = "cuda"
+
+# === INTERNAL VALIDATION WITHOUT HYPERPARAMETER SEARCH ===
+# PyTorch CPU threads; not GPU workers.
+threads = 4
+# TRAIN metric sample size; does not reduce training data.
+monitor_rows = 2048
+[validation]
+# Manual epoch-selection fraction only; not CV validation_fraction.
+fraction = 0.10            # Fraction of outer TRAIN; 0 disables validation; must be <1
+# Spatial validation reserves whole geographic blocks.
+# t-gap: internal gap; t-forward: final portion of TRAIN.
+
+[validation.spatial]
+block_side_pixels = 10     # Side length of spatial validation blocks, not test gaps
+# Validation selects training duration; the final model always uses all outer TRAIN.
+
+# === RANDOM HYPERPARAMETER SEARCH ===
 [cv]
-enabled = false
-n_splits = 5
-n_iter = 25
-scoring = "neg_root_mean_squared_error"
-n_jobs = 1
-verbose = 1
+enabled = true
+split_name = "continents"
+# Saved cases for CV; [] selects all available training cases.
+cases = ["Africa", "Asia", "Europe", "North_America", "South_America", "Oceania"]
+# Families to search; only each selected family search space is used.
+models = ["MLP", "CNN1D", "CNN2D", "LSTM", "CONVLSTM"]
+n_splits = 2               # Repeated internal reserves; independent of outer TEST
+# Spatial CV holdout fraction before buffer; repeated holds, not 1/n_splits.
+validation_fraction = 0.1
+n_iter = 12
+# Candidate ranking metric.
+scoring = "mae"            # mae | rmse | mse | r2; lower is better except for r2
+n_jobs = 1                 # Concurrent fits; use 1 with a single GPU
+verbose = 1                # 0: silent; >0: show progress
+# Sample internal TRAIN pixels, preserving dates; validation is not subsampled.
+train_fraction = 0.25       # CV only: sample TRAIN pixels while preserving their dates
+# t-gap CV only: internal gap length as a fraction of TRAIN dates.
+gap_fraction = 0.10
+# validation.fraction controls manual epoch selection, not these CV reserves.
+# Each neural monitor controls checkpointing; scoring ranks CV candidates.
 
-[cv.search_space.hgb]
-learning_rate = [0.03, 0.05, 0.1]
-max_iter = [200, 300, 500]
-max_depth = [6, 10, 12, 16]
-min_samples_leaf = [20, 50, 100]
-l2_regularization = [0.0, 0.01, 0.1]
-
-[cv.search_space.rf]
+[cv.search_space.RF]
+# Candidate values. RF tree count.
 n_estimators = [100, 200, 400]
-max_depth = [10, 20, 30]
-min_samples_leaf = [1, 5, 10]
-max_features = ["sqrt", 0.5, 1.0]
-bootstrap = [true]
-max_samples = [0.3, 0.5, 0.8]
+# Candidate values. RF maximum tree depth; use "None" for unlimited.
+max_depth = [12, 24, "None"]
+# Candidate values. Minimum training rows per leaf; larger values regularize.
+min_samples_leaf = [2, 8, 20]
+# Candidate values. Predictor fraction considered at each RF split.
+max_features = [0.5, 1.0]
 
-# [cv.search_space.mlp]
-# hidden_layer_sizes = [[128, 64], [256, 128], [256, 128, 64]]
-# alpha = [0.0001, 0.001, 0.01]
-# learning_rate_init = [0.0005, 0.001, 0.003]
-# batch_size = [1024, 2048, 4096]
+[cv.search_space.HGB]
+# Candidate values. HGB boosting-round budget.
+max_iter = [100, 200]
+# Candidate values. Adam step size for networks; shrinkage for HGB.
+learning_rate = [0.03, 0.08]
+# Candidate values. HGB maximum leaves per tree.
+max_leaf_nodes = [15, 31, 63]
+# Candidate values. Minimum training rows per leaf; larger values regularize.
+min_samples_leaf = [20, 60]
+# Candidate values. HGB L2 regularization strength.
+l2_regularization = [0.1, 1.0, 5.0]
 
-[runtime]
-mmap_mode = "r"
-[explainability]
-enabled = false
-run_after_training = false
-method = "shap"
-output_subdir = "shap"
-group_column = "landcover_label"
-local_error_column = "abs_error"
+[cv.search_space.MLP]
+# Candidate values. MLP hidden widths, excluding input and output.
+hidden_layer_sizes = [[32], [64, 32], [128, 64], [128, 64, 32]]
+# Candidate values. Training-only dropout fraction; disabled during prediction.
+dropout = [0.0, 0.1, 0.2]
+# Candidate values. Adam step size for networks; shrinkage for HGB.
+learning_rate = [0.0001, 0.0003, 0.001]
+# Candidate values. Adam L2 penalty for networks.
+weight_decay = [0.0, 0.0001, 0.001]
 
-[explainability.shap]
-max_samples_per_group = 1000
-max_samples_total = 5000
-sample_fraction = 0.5
-min_group_samples = 30
+[cv.search_space.CNN1D]
+# Candidate values. Hidden channels (CNN/ConvLSTM) or units per LSTM layer.
+hidden_size = [16, 32, 64]
+# Candidate values. Predictor time steps through the target date, including it.
+sequence_length = [3, 5]
+# Candidate values. Training-only dropout fraction; disabled during prediction.
+dropout = [0.0, 0.1, 0.2]
+# Candidate values. Adam step size for networks; shrinkage for HGB.
+learning_rate = [0.0001, 0.0003, 0.001]
+# Candidate values. Adam L2 penalty for networks.
+weight_decay = [0.0001, 0.001]
+
+[cv.search_space.CNN2D]
+# Candidate values. Hidden channels (CNN/ConvLSTM) or units per LSTM layer.
+hidden_size = [16, 32, 64]
+# Candidate values. Odd spatial window side: 3 means 3x3 pixels.
+patch_size = [3, 5]
+# Candidate values. Training-only dropout fraction; disabled during prediction.
+dropout = [0.0, 0.1, 0.2]
+# Candidate values. Adam step size for networks; shrinkage for HGB.
+learning_rate = [0.0001, 0.0003, 0.001]
+# Candidate values. Adam L2 penalty for networks.
+weight_decay = [0.0001, 0.001]
+
+[cv.search_space.LSTM]
+# Candidate values. Hidden channels (CNN/ConvLSTM) or units per LSTM layer.
+hidden_size = [32, 64]
+# Candidate values. CNN2D convolution layers or LSTM recurrent layers.
+num_layers = [1, 2]
+# Candidate values. Predictor time steps through the target date, including it.
+sequence_length = [3, 5]
+# Candidate values. Training-only dropout fraction; disabled during prediction.
+dropout = [0.0, 0.1, 0.2]
+# Candidate values. Adam step size for networks; shrinkage for HGB.
+learning_rate = [0.0001, 0.0003, 0.001]
+# Candidate values. Adam L2 penalty for networks.
+weight_decay = [0.0001, 0.001]
+
+[cv.search_space.CONVLSTM]
+# Candidate values. Hidden channels (CNN/ConvLSTM) or units per LSTM layer.
+hidden_size = [8, 16, 24]
+# Candidate values. Predictor time steps through the target date, including it.
+sequence_length = [3, 5]
+# Candidate values. Odd spatial window side: 3 means 3x3 pixels.
+patch_size = [3, 5]
+# Candidate values. Training-only dropout fraction; disabled during prediction.
+dropout = [0.0, 0.1, 0.2]
+# Candidate values. Adam step size for networks; shrinkage for HGB.
+learning_rate = [0.0001, 0.0003, 0.001]
+# Candidate values. Adam L2 penalty for networks.
+weight_decay = [0.0001, 0.001]
+
+[training]
+name = "continents_final_v1"
+split_name = "continents"
+# Saved cases for final training; [] selects all available training cases.
+cases = ["Africa"]
+# Final-training families; the notebook runs each case across the selected families.
+models = ["MLP", "CNN1D", "CNN2D", "LSTM", "CONVLSTM"]
+# manual uses base params; cv loads explicit selection.json paths and epochs.
+parameter_source = "manual"
+
+[training.cv_selections]
+# Set exact selection.json paths when parameter_source = "cv".
+# MLP = "/absolute/path/to/selection.json"
+
+[display]
+save_figures = false
+
+# Optional neural settings inside [model.params.MODEL], not at the top level:
+# monitor = "mae"
+# scheduler = { name = "plateau", factor = 0.5, patience = 4, min_lr = 0.000001 }
+# CONVLSTM also accepts num_layers = 1 or 2.
+# [cv.search_space.CONVLSTM] may include num_layers = [1, 2].

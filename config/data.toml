@@ -1,26 +1,37 @@
-[project]
-main_dir = "/home/dani/github/profecia/data"
-raw_dir = "/home/dani/github/profecia/data/raw"
-processed_base_dir = "/home/dani/github/profecia/data/processed"
-# mask_dir = "/home/dani/github/profecia/data/masks"
-
+# Data preparation settings. TRAIN/TEST assignment happens later.
 [data]
-temporal_resolution = "monthly" # "monthly" o "annual"
-data_value_type = "anomaly" # "real" o "anomaly"
-detrend_theil_sen = false
-mask_names = ["land"] # ["land"]
+paths_config = "paths.toml"      # Relative to this file
+output_dir = "annual_real_1982_2022_A2"  # Subdirectory of processed_base_dir in paths.toml
+# First included year.
 start_year = 1982
-end_year_inclusive = 2022
-dtype = "float32"
-variable_names = ['LAI', 'SM1', 'SM2',  'TP', 'T2M', 'SSRD', 'VPD', 'D2M', 'PEV']
+# Last included year.
+end_year_inclusive = 2022         # Inclusive
+
+temporal_resolution = "annual" # annual | monthly
+data_value_type = "real"        # real | anomaly | trend
+# float32 is fixed internally; there is no dtype option.
+
+# Target column.
 target_name = "LAI"
+# Predictor columns selected from the input catalog.
+predictor_names = [
+    "SM1_2", "TP", "T2M", "SSRD", "VPD", "WIND", "NDEP",
+    "ELEVATION", "PH", "RICHNESS", "BULK", "CEC", "CLAY", "SAND", "SOC",
+]
 
-# roi = { lat_min = -60.0, lat_max = 80.0, lon_min = -180.0, lon_max = 180.0 }
-# Si no se define, se usa todo el globo disponible.
+[data.roi]
+lat_min = -90.0
+lat_max = 90.0
+lon_min = -180.0
+lon_max = 180.0
 
-[mlflow]
-enabled = false
-tracking_uri="https://mlflow.cloud.ai4eosc.eu/"
-tracking_username="aguilarf@ifca.unican.es"
-tracking_password=""
-experiment_name="land_without_lag"
+[masks]
+# land_mask is ALWAYS applied and cannot be disabled here.
+exclude_binary = []                 # [] | ["bs"] | ["ebf"] | ["bs", "ebf"]
+exclude_climate = []                # Example: ["Polar"]
+exclude_landcover = ["Barren", "Snow/Ice"]
+# Listed classes are EXCLUDED. [] excludes no categorical classes.
+
+[aggregation.annual]
+TP = "sum"
+SSRD = "sum"
