@@ -1,0 +1,32 @@
+# Notebook 04b only: inference from final models; no fitting or visualization settings.
+# Every entry in evaluation.models is selected. Use case_models for case-specific weights.
+# Inference only. Analysis and plotting settings belong in notebooks 05-08.
+[dataset]
+paths_config = "paths.toml"
+master_dir = "annual_real_1982_2022_A2"
+
+[evaluation]
+name = "prediction_v1"
+split_name = "tgap_1995"
+# Target cases; global models are broadcast unless case_models overrides them.
+cases = ["years_03"]
+# TEST, TRAIN, BUFFER or EXCLUDED; availability depends on the selected case.
+role = "TEST"
+device = "auto"
+batch_size = 512
+
+[evaluation.models]
+# Replace this placeholder with an existing final-model directory, not a CV folder.
+MLP = "/replace/with/your/final/model/directory"
+
+# To select a different final model for a particular case:
+# [evaluation.case_models.years_05]
+# MLP = "/replace/with/your/years_05/MLP/final"
+
+# For several splits, REMOVE split_name/cases above and use targets instead:
+# [[evaluation.targets]]
+# split_name = "tgap_1995"
+# cases = ["years_03", "years_05"]
+# [[evaluation.targets]]
+# split_name = "continents"
+# cases = ["Africa", "Asia"]
